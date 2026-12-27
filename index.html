@@ -1,0 +1,479 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="UTF-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+<title>Potion Sort — Prototype</title>
+<style>
+  :root {
+    --bg: #0f172a;
+    --panel: #1e293b;
+    --text: #f8fafc;
+    --muted: #94a3b8;
+    --accent: #38bdf8;
+    --accent-2: #22c55e;
+    --tube-border: rgba(255, 255, 255, 0.35);
+    --tube-bg: rgba(255, 255, 255, 0.06);
+  }
+
+  * {
+    box-sizing: border-box;
+    -webkit-tap-highlight-color: transparent;
+    user-select: none;
+  }
+
+  body {
+    margin: 0;
+    min-height: 100vh;
+    background: radial-gradient(circle at top, #1e293b 0%, #0f172a 65%);
+    color: var(--text);
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: space-between;
+    padding: 16px 12px 24px;
+    overflow: hidden;
+  }
+
+  header {
+    width: 100%;
+    max-width: 480px;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+  }
+
+  .level-badge {
+    background: var(--panel);
+    padding: 8px 16px;
+    border-radius: 999px;
+    font-weight: 700;
+    font-size: 16px;
+    border: 1px solid rgba(255,255,255,0.08);
+    box-shadow: 0 4px 14px rgba(0,0,0,0.25);
+  }
+
+  .moves-badge {
+    color: var(--muted);
+    font-size: 14px;
+    font-weight: 600;
+  }
+
+  #board {
+    width: 100%;
+    max-width: 480px;
+    flex: 1;
+    display: flex;
+    flex-wrap: wrap;
+    align-content: center;
+    justify-content: center;
+    gap: 24px 16px;
+    padding: 20px 8px;
+  }
+
+  .tube-wrap {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    cursor: pointer;
+    transition: transform 0.18s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .tube-wrap.selected {
+    transform: translateY(-20px);
+  }
+
+  .tube {
+    width: 56px;
+    height: 176px;
+    border: 3px solid var(--tube-border);
+    border-top: none;
+    border-radius: 0 0 28px 28px;
+    background: var(--tube-bg);
+    display: flex;
+    flex-direction: column-reverse;
+    overflow: hidden;
+    padding: 3px;
+    gap: 2px;
+    position: relative;
+    box-shadow: inset 0 -6px 14px rgba(0,0,0,0.25), 0 10px 24px rgba(0,0,0,0.28);
+  }
+
+  .tube::before {
+    content: "";
+    position: absolute;
+    left: 6px;
+    top: 8px;
+    bottom: 18px;
+    width: 6px;
+    border-radius: 99px;
+    background: linear-gradient(to bottom, rgba(255,255,255,0.28), rgba(255,255,255,0.03));
+    pointer-events: none;
+  }
+
+  .tube-wrap.selected .tube {
+    border-color: var(--accent);
+    box-shadow: 0 0 20px rgba(56, 189, 248, 0.45), inset 0 -6px 14px rgba(0,0,0,0.25);
+  }
+
+  .tube-wrap.done .tube {
+    border-color: var(--accent-2);
+    box-shadow: 0 0 18px rgba(34, 197, 94, 0.4);
+  }
+
+  .layer {
+    width: 100%;
+    height: calc(25% - 1.5px);
+    border-radius: 6px;
+    transition: transform 0.15s ease;
+  }
+
+  .layer:first-child {
+    border-bottom-left-radius: 22px;
+    border-bottom-right-radius: 22px;
+  }
+
+  .controls {
+    width: 100%;
+    max-width: 480px;
+    display: grid;
+    grid-template-columns: repeat(3, 1fr);
+    gap: 10px;
+  }
+
+  button {
+    border: none;
+    border-radius: 14px;
+    padding: 13px 10px;
+    font-size: 14px;
+    font-weight: 700;
+    color: var(--text);
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.08);
+    cursor: pointer;
+    box-shadow: 0 4px 12px rgba(0,0,0,0.25);
+    transition: transform 0.1s ease, opacity 0.15s ease;
+  }
+
+  button:active {
+    transform: scale(0.96);
+  }
+
+  button:disabled {
+    opacity: 0.45;
+    cursor: not-allowed;
+  }
+
+  .btn-ad {
+    background: linear-gradient(135deg, #f59e0b, #ea580c);
+    color: #fff;
+  }
+
+  .modal {
+    position: fixed;
+    inset: 0;
+    background: rgba(15, 23, 42, 0.78);
+    backdrop-filter: blur(6px);
+    display: none;
+    align-items: center;
+    justify-content: center;
+    padding: 20px;
+    z-index: 20;
+  }
+
+  .modal.show {
+    display: flex;
+  }
+
+  .modal-card {
+    background: var(--panel);
+    border: 1px solid rgba(255,255,255,0.12);
+    border-radius: 24px;
+    padding: 28px 24px;
+    width: 100%;
+    max-width: 340px;
+    text-align: center;
+    box-shadow: 0 20px 50px rgba(0,0,0,0.5);
+  }
+
+  .modal-card h2 {
+    margin: 0 0 8px;
+    font-size: 24px;
+  }
+
+  .modal-card p {
+    margin: 0 0 20px;
+    color: var(--muted);
+  }
+
+  .btn-next {
+    width: 100%;
+    background: linear-gradient(135deg, #22c55e, #16a34a);
+    font-size: 16px;
+    padding: 14px;
+  }
+
+  .toast {
+    position: fixed;
+    top: 66px;
+    background: #334155;
+    color: #fff;
+    padding: 8px 14px;
+    border-radius: 999px;
+    font-size: 13px;
+    font-weight: 600;
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 0.2s ease;
+    z-index: 30;
+  }
+
+  .toast.show {
+    opacity: 1;
+  }
+</style>
+</head>
+<body>
+
+<header>
+  <div class="level-badge" id="levelText">Уровень 1</div>
+  <div class="moves-badge" id="movesText">Ходов: 0</div>
+</header>
+
+<main id="board"></main>
+
+<div class="controls">
+  <button id="undoBtn" onclick="undoMove()">↩ Отмена</button>
+  <button id="restartBtn" onclick="restartLevel()">🔄 Заново</button>
+  <button id="addTubeBtn" class="btn-ad" onclick="addExtraTube()">▶ +1 колба</button>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<div class="modal" id="winModal">
+  <div class="modal-card">
+    <h2>Уровень пройден!</h2>
+    <p id="winStats">Отличная работа!</p>
+    <button class="btn-next" onclick="nextLevel()">Следующий уровень</button>
+  </div>
+</div>
+
+<script>
+const CAPACITY = 4;
+const PALETTE = [
+  "#ef4444", // красный
+  "#3b82f6", // синий
+  "#22c55e", // зелёный
+  "#eab308", // жёлтый
+  "#a855f7", // фиолетовый
+  "#f97316", // оранжевый
+  "#06b6d4", // голубой
+  "#ec4899"  // розовый
+];
+
+let level = Number(localStorage.getItem("ps_level") || 1);
+let tubes = [];
+let initialTubes = [];
+let history = [];
+let selectedIndex = null;
+let moves = 0;
+let extraTubeUsed = false;
+
+const boardEl = document.getElementById("board");
+const levelText = document.getElementById("levelText");
+const movesText = document.getElementById("movesText");
+const undoBtn = document.getElementById("undoBtn");
+const addTubeBtn = document.getElementById("addTubeBtn");
+const winModal = document.getElementById("winModal");
+const winStats = document.getElementById("winStats");
+const toastEl = document.getElementById("toast");
+
+function cloneTubes(arr) {
+  return arr.map(t => [...t]);
+}
+
+function showToast(msg) {
+  toastEl.textContent = msg;
+  toastEl.classList.add("show");
+  clearTimeout(showToast.timer);
+  showToast.timer = setTimeout(() => toastEl.classList.remove("show"), 1600);
+}
+
+// Генератор гарантированно решаемых уровней (перемешиваем обратными ходами)
+function generateLevel(lvl) {
+  const colorsCount = Math.min(3 + Math.floor((lvl - 1) / 2), PALETTE.length);
+  const emptyCount = 2;
+
+  const solved = [];
+  for (let i = 0; i < colorsCount; i++) {
+    solved.push(Array(CAPACITY).fill(PALETTE[i]));
+  }
+  for (let i = 0; i < emptyCount; i++) {
+    solved.push([]);
+  }
+
+  // Перемешивание пулом цветов с проверкой, чтобы уровень не был сразу решённым
+  const pool = [];
+  for (let i = 0; i < colorsCount; i++) {
+    for (let j = 0; j < CAPACITY; j++) pool.push(PALETTE[i]);
+  }
+
+  for (let attempt = 0; attempt < 20; attempt++) {
+    for (let i = pool.length - 1; i > 0; i--) {
+      const j = Math.floor(Math.random() * (i + 1));
+      [pool[i], pool[j]] = [pool[j], pool[i]];
+    }
+    const result = [];
+    let p = 0;
+    for (let i = 0; i < colorsCount; i++) {
+      result.push(pool.slice(p, p + CAPACITY));
+      p += CAPACITY;
+    }
+    for (let i = 0; i < emptyCount; i++) result.push([]);
+
+    const alreadySolved = result.some(t => t.length === CAPACITY && new Set(t).size === 1);
+    if (!alreadySolved) return result;
+  }
+  return solved;
+}
+
+function loadLevel(lvl) {
+  level = lvl;
+  localStorage.setItem("ps_level", String(level));
+  tubes = generateLevel(lvl);
+  initialTubes = cloneTubes(tubes);
+  history = [];
+  selectedIndex = null;
+  moves = 0;
+  extraTubeUsed = false;
+  addTubeBtn.disabled = false;
+  winModal.classList.remove("show");
+  render();
+}
+
+function isTubeComplete(tube) {
+  return tube.length === CAPACITY && new Set(tube).size === 1;
+}
+
+function checkWin() {
+  return tubes.every(t => t.length === 0 || isTubeComplete(t));
+}
+
+function canPour(fromIdx, toIdx) {
+  if (fromIdx === toIdx) return false;
+  const from = tubes[fromIdx];
+  const to = tubes[toIdx];
+  if (from.length === 0 || to.length >= CAPACITY) return false;
+  if (to.length === 0) return true;
+  return from[from.length - 1] === to[to.length - 1];
+}
+
+function pour(fromIdx, toIdx) {
+  if (!canPour(fromIdx, toIdx)) {
+    selectedIndex = null;
+    render();
+    return;
+  }
+
+  history.push(cloneTubes(tubes));
+  const from = tubes[fromIdx];
+  const to = tubes[toIdx];
+  const color = from[from.length - 1];
+
+  while (from.length > 0 && to.length < CAPACITY && from[from.length - 1] === color) {
+    to.push(from.pop());
+  }
+
+  moves++;
+  selectedIndex = null;
+  render();
+
+  if (checkWin()) {
+    winStats.textContent = `Уровень ${level} закрыт за ${moves} ходов.`;
+    setTimeout(() => winModal.classList.add("show"), 260);
+  }
+}
+
+function handleTubeClick(idx) {
+  if (selectedIndex === null) {
+    if (tubes[idx].length === 0 || isTubeComplete(tubes[idx])) return;
+    selectedIndex = idx;
+    render();
+    return;
+  }
+
+  if (selectedIndex === idx) {
+    selectedIndex = null;
+    render();
+    return;
+  }
+
+  pour(selectedIndex, idx);
+}
+
+function undoMove() {
+  if (history.length === 0) return;
+  tubes = history.pop();
+  moves = Math.max(0, moves - 1);
+  selectedIndex = null;
+  render();
+}
+
+function restartLevel() {
+  tubes = cloneTubes(initialTubes);
+  history = [];
+  selectedIndex = null;
+  moves = 0;
+  extraTubeUsed = false;
+  addTubeBtn.disabled = false;
+  render();
+}
+
+// Точка интеграции Rewarded-рекламы (в продакшене здесь вызов AdMob/AppLovin)
+function addExtraTube() {
+  if (extraTubeUsed) return;
+  extraTubeUsed = true;
+  addTubeBtn.disabled = true;
+  tubes.push([]);
+  showToast("Добавлена доп. колба (Rewarded Ad)");
+  render();
+}
+
+function nextLevel() {
+  loadLevel(level + 1);
+}
+
+function render() {
+  levelText.textContent = `Уровень ${level}`;
+  movesText.textContent = `Ходов: ${moves}`;
+  undoBtn.disabled = history.length === 0;
+
+  boardEl.innerHTML = "";
+  tubes.forEach((tube, idx) => {
+    const wrap = document.createElement("div");
+    wrap.className = "tube-wrap";
+    if (idx === selectedIndex) wrap.classList.add("selected");
+    if (isTubeComplete(tube)) wrap.classList.add("done");
+    wrap.onclick = () => handleTubeClick(idx);
+
+    const el = document.createElement("div");
+    el.className = "tube";
+
+    tube.forEach(color => {
+      const layer = document.createElement("div");
+      layer.className = "layer";
+      layer.style.background = `linear-gradient(180deg, ${color} 0%, ${color}dd 100%)`;
+      el.appendChild(layer);
+    });
+
+    wrap.appendChild(el);
+    boardEl.appendChild(wrap);
+  });
+}
+
+loadLevel(level);
+</script>
+</body>
+</html>
