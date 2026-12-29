@@ -33,7 +33,7 @@ input{width:58px;font-size:15px;padding:4px;border-radius:6px;border:0;text-alig
 <h1>Даунхил</h1>
 <div><button id="m0" class="g">Лес: Val di Sole</button><button id="m1" class="g">Город</button></div>
 <p id="msg">2,1 км вниз, перепад 551 м. Велосипед разгоняется сам. Перед поворотами тормозите, камни перепрыгивайте. Маршрут: Trailforks.</p>
-<button id="go">Старт</button><button id="set" class="g">Скорости</button>
+<button id="go">Старт</button><button id="rf" class="g">Отражения: вкл</button><button id="set" class="g">Скорости</button>
 <div id="cfg" hidden>
 <table id="tab"></table>
 <p>«До скорости» — к чему стремится велосипед на участке. «Разгон» — на сколько км/ч в секунду меняется скорость.</p>
@@ -152,6 +152,9 @@ const RECIPE={
 const LOOK={brick:[1.6,.02,0],plaster:[2.6,.012,0],concrete:[2.2,.014,0],asphalt:[2.4,.012,0],cobble:[.6,.015,0],metal:[.9,.004,.45],paint:[1.1,.004,.05],wood:[1.3,.012,0],
   bark:[1.2,.045,0],soil:[2.8,.05,0],moss:[2.4,.06,0],leaves:[.7,.04,0],stone:[1.4,.06,0],tiles:[2,.04,0],glass:[2,.002,.2],fabric:[.22,.004,0],rubber:[.3,.006,0]};
 const cache={};
+// общие для всех материалов: зеркальная картинка дороги и куб окружения
+const REFL={tRefl:{value:null},uRM:{value:new THREE.Matrix4()},uPN:{value:new THREE.Vector3(0,1,0)},uP0:{value:new THREE.Vector3()},tEnv:{value:null},uOn:{value:1}};
+const SHINE={glass:.95,metal:.7,paint:.22};
 function textures(type){
   if(cache[type])return cache[type];
   const a=new Uint8Array(TS*TS*4),r=new Uint8Array(TS*TS*4),f=RECIPE[type];
@@ -175,20 +178,28 @@ for(const[k,list]of Object.entries({
   stone:'8b8880 77746d',fabric:'16402f 1c5a40 2b2e33',rubber:'111111 161616'}))for(const h of list.split(' '))KIND[parseInt(h,16)]=k;
 const kindOf=c=>KIND[c]||'paint';
 function mat(c,o={},type=kindOf(c),box=false){
+  const ground=!!o.vertexColors||type==='cobble'||c===0x6f685e||o.ground;delete o.ground;
   const[scale,bump,metal]=LOOK[type],[ta,tr]=textures(type);
   const m=new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:1,metalness:metal,flatShading:true,side:THREE.DoubleSide},o));
-  const U={tA:{value:ta},tR:{value:tr},uScale:{value:1/scale},uBump:{value:bump},uWear:{value:1},uBox:{value:box?1:0}};
+  const U={tA:{value:ta},tR:{value:tr},uScale:{value:1/scale},uBump:{value:bump},uWear:{value:1},uBox:{value:box?1:0},uGround:{value:ground?1:0},uShine:{value:SHINE[type]||0}};
   m.userData.U=U;
   m.onBeforeCompile=s=>{
-    Object.assign(s.uniforms,U);
-    s.vertexShader='varying vec3 vP,vN,vQ,vS;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+    Object.assign(s.uniforms,U,REFL);
+    s.vertexShader='varying vec3 vP,vN,vQ,vS,vW;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
       vec3 sz=vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz)),off=vec3(0.);
       #ifdef USE_INSTANCING
         sz*=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
         off=fract(instanceMatrix[3].xyz*.1373)*11.;
       #endif
-      vQ=position;vS=sz;vP=position*sz+off;vN=normal/max(sz,vec3(.001));`);
-    s.fragmentShader=`uniform sampler2D tA,tR;uniform float uScale,uBump,uWear,uBox;varying vec3 vP,vN,vQ,vS;
+      vQ=position;vS=sz;vP=position*sz+off;vN=normal/max(sz,vec3(.001));
+      vec4 wp=vec4(position,1.);
+      #ifdef USE_INSTANCING
+        wp=instanceMatrix*wp;
+      #endif
+      vW=(modelMatrix*wp).xyz;`);
+    s.fragmentShader=`uniform sampler2D tA,tR;uniform float uScale,uBump,uWear,uBox;varying vec3 vP,vN,vQ,vS,vW;
+      uniform sampler2D tRefl;uniform samplerCube tEnv;uniform mat4 uRM;uniform vec3 uPN,uP0;uniform float uOn,uGround,uShine;
+      float wet=0.,puddle=0.;
       float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
       float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
         return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
@@ -212,14 +223,41 @@ function mat(c,o={},type=kindOf(c),box=false){
       diffuseColor.rgb*=pA.rgb*1.38*(1.+(big-.5)*.3*uWear+(mid-.5)*.14);
       diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.55,.45),dirt*.7);
       diffuseColor.rgb*=1.-drip*.28;
+      if(uGround>.5){ // где мокро и где стоят лужи
+        float a=n3(vec3(vW.x*.23,0.,vW.z*.23))*.7+n3(vec3(vW.x*.9,3.,vW.z*.9))*.3;
+        puddle=smoothstep(.56,.61,a+(.5-pA.a)*.08);
+        wet=max(puddle,smoothstep(.34,.52,a));
+        diffuseColor.rgb*=1.-wet*.28-puddle*.2;
+      }
       float edge=0.;
       if(uBox>.5){vec3 e=(.5-abs(vQ))*vS;float a=min(e.x,min(e.y,e.z)),c=max(e.x,max(e.y,e.z)),m=e.x+e.y+e.z-a-c;
         edge=(1.-smoothstep(0.,.05,m))*smoothstep(.3,.7,n3(vP*9.))*uWear;
         diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*1.35+.04,edge);}`)
-    .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(roughness*pR+dirt*.15-edge*.2,.05,1.);')
+    .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(mix(roughness*pR+dirt*.15-edge*.2,.12,max(wet*.6,puddle)),.05,1.);')
+    .replace('#include <tonemapping_fragment>',`
+      if(uOn>.5){
+        vec3 V=normalize(cameraPosition-vW),Nw=inverseTransformDirection(normal,viewMatrix);
+        if(uGround>.5){ // плоское отражение дороги: лужи чётко, мокрое размыто
+          vec3 q=vW-uPN*dot(vW-uP0,uPN);
+          vec4 rc=uRM*vec4(q,1.);
+          vec2 ruv=rc.xy/rc.w+(pA.a-.5)*.03*(1.-puddle);
+          float lod=mix(4.5,0.,puddle),r=.004*lod;
+          vec3 col=(textureLod(tRefl,ruv,lod).rgb*2.+textureLod(tRefl,ruv+vec2(r,r),lod).rgb+textureLod(tRefl,ruv-vec2(r,r),lod).rgb
+            +textureLod(tRefl,ruv+vec2(r,-r),lod).rgb+textureLod(tRefl,ruv-vec2(r,-r),lod).rgb)/6.;
+          float F=pow(1.-clamp(dot(V,uPN),0.,1.),3.),far=smoothstep(2.,35.,distance(cameraPosition,vW));
+          float k=mix(mix(.015*F,.07+.45*F+.2*far,wet),.28+.55*F+.2*far,puddle);
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,col,clamp(k,0.,.95));
+        }else if(uShine>0.){ // стекло и гладкий металл отражают окружение
+          vec3 Rv=reflect(-V,Nw);
+          float F=.3+.7*pow(1.-abs(dot(V,Nw)),3.);
+          vec3 col=textureLod(tEnv,vec3(-Rv.x,Rv.yz),pR*5.).rgb;
+          gl_FragColor.rgb=mix(gl_FragColor.rgb,col,uShine*F*(1.-smoothstep(.4,.95,pR)));
+        }
+      }
+      #include <tonemapping_fragment>`)
     .replace('#include <normal_fragment_maps>',`{ // рельеф из карты высот
       vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);
-      float det=dot(sx,r1),hx=dFdx(pA.a)*uBump,hy=dFdy(pA.a)*uBump;
+      float det=dot(sx,r1),hx=dFdx(pA.a)*uBump*(1.-puddle),hy=dFdy(pA.a)*uBump*(1.-puddle);
       vec3 g=sign(det)*(hx*r1+hy*r2);
       normal=normalize(abs(det)*normal-g);}`);
   };
@@ -294,7 +332,7 @@ function buildCity(){
     roof:new THREE.CylinderGeometry(.577,.577,1,3).rotateX(-Math.PI/2)};
   // деталь: вид, участок трассы, позиция, размер, поворот, цвет
   function add(g,d,p,sx,sy,sz,ry,c,shade=.14,rz=0){
-    const k=(d/60|0)+'|'+g+'|'+kindOf(c);
+    const k=(d/60|0)+'|'+g+'|'+(c===0x6f685e?'cobble':kindOf(c));
     (bags[k]||(bags[k]=[])).push([p,sx,sy,sz,ry,col.set(c).multiplyScalar(1-shade/2+rnd()*shade).getHex(),rz]);
   }
   const pick=a=>a[rnd()*a.length|0],rr=(a,b)=>a+rnd()*(b-a);
@@ -389,7 +427,7 @@ function buildCity(){
   // собираем в InstancedMesh по участкам, чтобы не рисовать невидимое
   const mats={},o=new THREE.Object3D(),chunks={};
   for(const k in bags){
-    const[n,g,type]=k.split('|'),list=bags[k],m=new THREE.InstancedMesh(geo[g],mats[g+type]||(mats[g+type]=mat(0xffffff,{},type,g==='box')),list.length);
+    const[n,g,type]=k.split('|'),list=bags[k],m=new THREE.InstancedMesh(geo[g],mats[g+type]||(mats[g+type]=mat(0xffffff,{ground:type==='cobble'},type,g==='box')),list.length);
     const c=chunks[n]||(chunks[n]={group:new THREE.Group(),box:new THREE.Box3(),count:0});
     list.forEach(([p,sx,sy,sz,ry,hex,rz],i)=>{o.position.copy(p);o.scale.set(sx,sy,sz);o.rotation.set(0,ry,rz);o.updateMatrix();m.setMatrixAt(i,o.matrix);m.setColorAt(i,col.setHex(hex));c.box.expandByPoint(p)});
     m.frustumCulled=false;c.count+=list.length;c.group.add(m);
@@ -438,6 +476,47 @@ function load(m){
   $('msg').textContent=ABOUT[m];$('go').textContent='Старт';store();reset();
 }
 const frustum=new THREE.Frustum(),pm=new THREE.Matrix4();
+// ===== ОТРАЖЕНИЯ =====
+const rt=new THREE.WebGLRenderTarget(512,256,{generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter,magFilter:THREE.LinearFilter});
+const fit=()=>rt.setSize(Math.min(640,innerWidth)|0,Math.min(640,innerWidth)*innerHeight/innerWidth|0);
+addEventListener('resize',fit);fit();
+const cubeRT=new THREE.WebGLCubeRenderTarget(64,{generateMipmaps:true,minFilter:THREE.LinearMipmapLinearFilter});
+const cubeCam=new THREE.CubeCamera(.3,90,cubeRT);sc.add(cubeCam);
+const vcam=new THREE.PerspectiveCamera();
+let reflOn=true,tick=0;
+$('rf').onclick=()=>{reflOn=!reflOn;REFL.uOn.value=reflOn?1:0;$('rf').textContent='Отражения: '+(reflOn?'вкл':'выкл')};
+function grounds(v){world().traverse(o=>{if(o.isMesh&&o.material.userData.U&&o.material.userData.U.uGround.value)o.visible=v})}
+const world=()=>worlds[map].root;
+function reflections(){
+  if(!reflOn)return;
+  rig.visible=false;grounds(false);
+  // куб окружения обновляется редко: это шесть отрисовок
+  if(tick++%40===0){
+    for(const c of chunks)c.group.visible=c.ball.center.distanceTo(cam.position)<60+c.ball.radius;
+    REFL.tEnv.value=null;cubeCam.position.copy(P(d+3,0,2));cubeCam.update(ren,sc);
+  }
+  REFL.tEnv.value=cubeRT.texture;
+  // плоскость дороги под игроком
+  const p0=P(d+6),t=P(d+11).sub(P(d+1)).normalize(),n=new THREE.Vector3().crossVectors(t,new THREE.Vector3(0,1,0)).cross(t).normalize();
+  cam.updateMatrixWorld();
+  const mirror=x=>x.sub(p0).reflect(n).add(p0);
+  const look=new THREE.Vector3(0,0,-1).applyQuaternion(cam.quaternion).add(cam.position);
+  vcam.position.copy(mirror(cam.position.clone()));
+  vcam.up.set(0,1,0).applyQuaternion(cam.quaternion).reflect(n);
+  vcam.lookAt(mirror(look));vcam.updateMatrixWorld();
+  vcam.projectionMatrix.copy(cam.projectionMatrix);
+  REFL.uRM.value.set(.5,0,0,.5, 0,.5,0,.5, 0,0,.5,.5, 0,0,0,1).multiply(vcam.projectionMatrix).multiply(vcam.matrixWorldInverse);
+  REFL.uPN.value.copy(n);REFL.uP0.value.copy(p0);
+  // отсекаем всё, что ниже дороги
+  const pl=new THREE.Plane().setFromNormalAndCoplanarPoint(n,p0).applyMatrix4(vcam.matrixWorldInverse);
+  const c=new THREE.Vector4(pl.normal.x,pl.normal.y,pl.normal.z,pl.constant),e=vcam.projectionMatrix.elements,q=new THREE.Vector4(
+    (Math.sign(c.x)+e[8])/e[0],(Math.sign(c.y)+e[9])/e[5],-1,(1+e[10])/e[14]);
+  c.multiplyScalar(2/c.dot(q));e[2]=c.x;e[6]=c.y;e[10]=c.z+1;e[14]=c.w;
+  frustum.setFromProjectionMatrix(pm.multiplyMatrices(vcam.projectionMatrix,vcam.matrixWorldInverse));
+  for(const ch of chunks)ch.group.visible=ch.ball.center.distanceTo(cam.position)<110+ch.ball.radius;
+  REFL.tRefl.value=null;ren.setRenderTarget(rt);ren.render(sc,vcam);ren.setRenderTarget(null);REFL.tRefl.value=rt.texture;
+  rig.visible=true;grounds(true);
+}
 function cull(){
   cam.updateMatrixWorld();frustum.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
   for(const c of chunks)c.group.visible=c.ball.center.distanceTo(cam.position)<150+c.ball.radius&&frustum.intersectsSphere(c.ball);
@@ -533,7 +612,7 @@ function frame(now){
   cam.rotation.set(pitch,-a,-steer*.05,'YXZ');
   bars.rotation.y+=(-steer*.22-bars.rotation.y)*Math.min(1,dt*10);
   rig.position.y=shake*.8;
-  hud();cull();ren.render(sc,cam);
+  hud();reflections();cull();ren.render(sc,cam);
   requestAnimationFrame(frame);
 }
 $('m0').onclick=()=>load(0);$('m1').onclick=()=>load(1);
