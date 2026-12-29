@@ -582,11 +582,35 @@ const bright=pass({t:{value:null},px:{value:new THREE.Vector2()}},`uniform sampl
 const blur=pass({t:{value:null},dir:{value:new THREE.Vector2()}},`uniform sampler2D t;uniform vec2 dir;void main(){vec3 s=texture2D(t,v).rgb*.227;
   s+=(texture2D(t,v+dir*1.385).rgb+texture2D(t,v-dir*1.385).rgb)*.316;s+=(texture2D(t,v+dir*3.231).rgb+texture2D(t,v-dir*3.231).rgb)*.070;gl_FragColor=vec4(s,1.);}`);
 // сложение «экраном»: яркое не выгорает в белые пятна
-const mix2=pass({t:{value:null},a:{value:null},b:{value:null}},`uniform sampler2D t,a,b;void main(){vec3 c=min(texture2D(t,v).rgb,vec3(.93));
-  vec3 g=clamp(texture2D(a,v).rgb*.55+texture2D(b,v).rgb*.6,0.,.8);gl_FragColor=vec4(1.-(1.-c)*(1.-g*.75),1.);}`);
+// сложение свечения и кино-цветокоррекция
+const heroRT=new THREE.WebGLRenderTarget(4,4);
+const mix2=pass({t:{value:null},a:{value:null},b:{value:null},hero:{value:heroRT.texture},px:{value:new THREE.Vector2()},seed:{value:0}},`uniform sampler2D t,a,b,hero;uniform vec2 px;uniform float seed;
+  vec3 aces(vec3 x){return clamp((x*(2.51*x+.03))/(x*(2.43*x+.59)+.14),0.,1.);}
+  const vec3 W=vec3(.299,.587,.114);
+  void main(){
+    vec3 c=min(texture2D(t,v).rgb,vec3(.93));
+    vec3 g=clamp(texture2D(a,v).rgb*.55+texture2D(b,v).rgb*.6,0.,.8);c=1.-(1.-c)*(1.-g*.7);
+    float m=texture2D(hero,v).a;
+    // тонмаппинг ACES
+    c=pow(aces(pow(c,vec3(1.95))*1.04+.003),vec3(1./2.2));
+    // холодные тени, тёплый свет
+    float l=dot(c,W);
+    c+=vec3(-.018,.002,.038)*(1.-smoothstep(.05,.55,l))*(1.-m*.5);
+    c*=mix(vec3(1.),vec3(1.055,1.005,.925),smoothstep(.4,.85,l));
+    // сочность: вывески и фонари остаются цветными
+    l=dot(c,W);c=mix(vec3(l),c,.95+.17*m);
+    // герой: чуть ярче и тонкая тёплая кромка по силуэту
+    float inner=min(min(texture2D(hero,v+vec2(px.x,0.)).a,texture2D(hero,v-vec2(px.x,0.)).a),min(texture2D(hero,v+vec2(0.,px.y)).a,texture2D(hero,v-vec2(0.,px.y)).a));
+    c*=mix(.95,1.2,m);c+=vec3(.2,.15,.08)*max(0.,m-inner);
+    // затемнение краёв (героя не трогает)
+    vec2 q=v-.5;float r=length(q*vec2(1.25,1.15));c*=1.-.27*smoothstep(.34,.86,r)*(1.-m);
+    // мелкое зерно
+    float n=fract(sin(dot(floor(gl_FragCoord.xy)+seed,vec2(12.9898,78.233)))*43758.5453)-.5;
+    c+=n*.032*(1.-.6*dot(c,W));
+    gl_FragColor=vec4(clamp(c,0.,.975),1.);}`);
 function sizeBloom(){
   const v=ren.getDrawingBufferSize(new THREE.Vector2()),w=v.x|0,h=v.y|0;sceneRT.setSize(w,h);
-  bA.setSize(w>>2,h>>2);bB.setSize(w>>2,h>>2);cA.setSize(w>>3,h>>3);cB.setSize(w>>3,h>>3);
+  heroRT.setSize(w,h);mix2.uniforms.px.value.set(1.6/w,1.6/h);bA.setSize(w>>2,h>>2);bB.setSize(w>>2,h>>2);cA.setSize(w>>3,h>>3);cB.setSize(w>>3,h>>3);
 }
 addEventListener('resize',sizeBloom);sizeBloom();
 function draw(m,target){quad.material=m;ren.setRenderTarget(target);ren.render(qs,qc)}
@@ -598,7 +622,8 @@ function present(){
   ren.setRenderTarget(sceneRT);ren.render(sc,cam);
   bright.uniforms.t.value=sceneRT.texture;bright.uniforms.px.value.set(1/sceneRT.width,1/sceneRT.height);draw(bright,bA);
   blurInto(bA.texture,bA,bB);blurInto(bA.texture,cA,cB);
-  mix2.uniforms.t.value=sceneRT.texture;mix2.uniforms.a.value=bA.texture;mix2.uniforms.b.value=cA.texture;draw(mix2,null);
+  const cc=ren.getClearAlpha();ren.setClearAlpha(0);ren.setRenderTarget(heroRT);ren.clear();ren.render(bars,cam);ren.setClearAlpha(cc);
+  mix2.uniforms.seed.value=(performance.now()/42|0)%61*7.31;mix2.uniforms.t.value=sceneRT.texture;mix2.uniforms.a.value=bA.texture;mix2.uniforms.b.value=cA.texture;draw(mix2,null);
 }
 // ===== ОБЪЁМНЫЙ СВЕТ =====
 let VOL=1;
