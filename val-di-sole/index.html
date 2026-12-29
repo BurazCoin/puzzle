@@ -622,7 +622,7 @@ function present(){
   ren.setRenderTarget(sceneRT);ren.render(sc,cam);
   bright.uniforms.t.value=sceneRT.texture;bright.uniforms.px.value.set(1/sceneRT.width,1/sceneRT.height);draw(bright,bA);
   blurInto(bA.texture,bA,bB);blurInto(bA.texture,cA,cB);
-  const cc=ren.getClearAlpha();ren.setClearAlpha(0);ren.setRenderTarget(heroRT);ren.clear();ren.render(bars,cam);ren.setClearAlpha(cc);
+  const cc=ren.getClearAlpha();ren.setClearAlpha(0);ren.setRenderTarget(heroRT);ren.clear();shad.visible=false;ren.render(rig,cam);shad.visible=!(h>2.5);ren.setClearAlpha(cc);
   mix2.uniforms.seed.value=(performance.now()/42|0)%61*7.31;mix2.uniforms.t.value=sceneRT.texture;mix2.uniforms.a.value=bA.texture;mix2.uniforms.b.value=cA.texture;draw(mix2,null);
 }
 // ===== ОБЪЁМНЫЙ СВЕТ =====
@@ -682,33 +682,226 @@ function cull(){
 }
 
 // ===== РУЛЬ И РУКИ (вид от первого лица) =====
+// ===== ГЕРОЙ: даунхил-байк и гонщик =====
+// система координат: уровень трассы, начало в камере, земля y=-1.55, вперёд -z
 sc.add(cam);
-const rig=new THREE.Group(),bars=new THREE.Group();cam.add(rig);rig.add(bars);
-function tube(a,b,r,color,parent){
-  const A=new THREE.Vector3(...a),B=new THREE.Vector3(...b),v=B.clone().sub(A);
-  const m=mesh(new THREE.CylinderGeometry(r,r,v.length(),10),color,0,0,0,parent);
-  m.position.copy(A).addScaledVector(v,.5);m.quaternion.setFromUnitVectors(new THREE.Vector3(0,1,0),v.normalize());
-  m.material.fog=false;return m;
+const rig=new THREE.Group(),bars=new THREE.Group(),frameG=new THREE.Group(),upper=new THREE.Group(),shad=new THREE.Group();
+cam.add(rig);rig.rotation.x=.16;rig.add(frameG,bars,upper,shad);
+const V=(x,y,z)=>new THREE.Vector3(x,y,z),UP=V(0,1,0),GR=-1.55,R=.37;
+const HM={},hm=(c,t)=>HM[c+t]||(HM[c+t]=mat(c,{flatShading:false},t));
+const put=(geo,c,t,p,parent)=>{const m=new THREE.Mesh(geo,hm(c,t));m.position.copy(p);parent.add(m);return m};
+const ball=(c,t,p,r,parent,sx=1,sy=1,sz=1)=>{const m=put(new THREE.SphereGeometry(r,16,12),c,t,p,parent);m.scale.set(sx,sy,sz);return m};
+// стержень со скруглёнными концами
+function rod(a,b,r,c,t,parent,r2=r,caps=true){
+  const v=b.clone().sub(a),m=put(new THREE.CylinderGeometry(r2,r,v.length(),14,1),c,t,a.clone().addScaledVector(v,.5),parent);
+  m.quaternion.setFromUnitVectors(UP,v.normalize());
+  if(caps){ball(c,t,a,r,parent);ball(c,t,b,r2,parent)}return m;
 }
-const Y0=-.29,Z0=-.66;
-tube([-.38,Y0,Z0],[.38,Y0,Z0],.017,0x26282c,bars);
-tube([0,Y0,Z0],[0,Y0-.07,Z0+.09],.028,0x3a3d42,bars);
-for(const s of[-1,1]){
-  tube([s*.27,Y0,Z0],[s*.39,Y0,Z0],.028,0x111111,bars);
-  tube([s*.2,Y0,Z0-.02],[s*.3,Y0-.01,Z0-.08],.008,0x999999,bars);
-  const hand=mesh(new THREE.SphereGeometry(.055,10,8),0x16402f,s*.33,Y0+.015,Z0+.01,bars);hand.scale.set(1.2,.8,1);
-  tube([s*.33,Y0+.01,Z0+.03],[s*.42,Y0-.02,Z0+.24],.042,0x2b2e33,bars);
-  tube([s*.42,Y0-.02,Z0+.24],[s*.47,Y0-.06,Z0+.46],.078,0x1c5a40,rig);
-  tube([s*.055,Y0-.08,Z0+.04],[s*.06,Y0-.62,Z0-.2],.024,0xc59a2a,bars);
+const bend=(pts,r,c,t,parent,n=32)=>put(new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts),n,r,10),c,t,V(0,0,0),parent);
+// брусок со скруглёнными рёбрами
+function soft(w,h,l,rr,c,t,p,parent){
+  const x=w/2-rr,y=h/2-rr,s=new THREE.Shape();
+  s.moveTo(-x,-h/2);s.lineTo(x,-h/2);s.quadraticCurveTo(w/2,-h/2,w/2,-y);s.lineTo(w/2,y);s.quadraticCurveTo(w/2,h/2,x,h/2);
+  s.lineTo(-x,h/2);s.quadraticCurveTo(-w/2,h/2,-w/2,y);s.lineTo(-w/2,-y);s.quadraticCurveTo(-w/2,-h/2,-x,-h/2);
+  const g=new THREE.ExtrudeGeometry(s,{depth:Math.max(.001,l-rr*2),bevelEnabled:true,bevelSize:rr*.6,bevelThickness:rr,bevelSegments:3,curveSegments:5});
+  g.center();return put(g,c,t,p,parent);
 }
-tube([0,Y0-.1,Z0+.1],[0,Y0-.5,Z0+.5],.035,0x3a3d42,rig);
-const wheel=mesh(new THREE.TorusGeometry(.33,.05,8,24),0x161616,0,Y0-.66,Z0-.22,bars);wheel.rotation.y=Math.PI/2;
-rig.traverse(o=>{if(o.isMesh){o.material.fog=false;o.material.userData.U.uWear.value=.15}});
+const ringAt=(p,axis,r,th,c,t,parent,arc)=>{const m=put(new THREE.TorusGeometry(r,th,8,28,arc||Math.PI*2),c,t,p,parent);m.quaternion.setFromUnitVectors(V(0,0,1),axis.clone().normalize());return m};
+const bolt=(p,axis,parent,r=.009)=>{const n=axis.clone().normalize();rod(p,p.clone().addScaledVector(n,.008),r,0x8b8d8c,'metal',parent,r*.85,false);ball(0x2e3134,'metal',p.clone().addScaledVector(n,.008),r*.45,parent)};
 
+// колесо: покрышка с шипами, обод, спицы, втулка, тормозной диск
+function wheel(parent,p){
+  const hub=new THREE.Group();hub.position.copy(p);parent.add(hub);const w=new THREE.Group();hub.add(w);
+  const X=V(1,0,0),o=V(0,0,0);
+  ringAt(o,X,R-.052,.042,0x161616,'rubber',w);
+  const knob=new THREE.BoxGeometry(.026,.016,.028);
+  for(let i=0;i<72;i++){const a=i/72*Math.PI*2,s=(i%3)-1,k=put(knob,0x111111,'rubber',V(s*.028,Math.cos(a)*(R-.01-Math.abs(s)*.006),Math.sin(a)*(R-.01-Math.abs(s)*.006)),w);k.rotation.x=a}
+  for(const s of[-1,1]){ringAt(V(s*.026,0,0),X,R-.093,.011,0x2e3134,'metal',w);ringAt(V(s*.035,0,0),X,R-.064,.004,0x1c5a40,'paint',w)}
+  for(let i=0;i<28;i++){const a=i/28*Math.PI*2,s=i%2?1:-1,b=a+s*.45;
+    rod(V(s*.035,Math.cos(b)*.035,Math.sin(b)*.035),V(0,Math.cos(a)*(R-.098),Math.sin(a)*(R-.098)),.0028,0x8b8d8c,'metal',w,.0028,false)}
+  for(const s of[-1,1]){ringAt(V(s*.04,0,0),X,R-.04,.0035,0x999999,'paint',w);
+    for(let i=0;i<3;i++){const m=ringAt(V(s*.043,0,0),X,R-.052,.006,0x999999,'paint',w,.35);m.rotateZ(i*2.09)}}
+  rod(V(-.085,0,0),V(.085,0,0),.026,0x26282c,'metal',w);
+  for(const s of[-1,1]){rod(V(s*.03,0,0),V(s*.05,0,0),.042,0x3a3d42,'metal',w,.042,false);bolt(V(s*.108,0,0),V(s,0,0),hub,.018)}
+  ringAt(V(-.055,0,0),X,.095,.009,0x8b8d8c,'metal',w);
+  for(let i=0;i<6;i++){const a=i/6*Math.PI*2;rod(V(-.055,Math.cos(a)*.03,Math.sin(a)*.03),V(-.055,Math.cos(a+.5)*.09,Math.sin(a+.5)*.09),.007,0x5b5f62,'metal',w,.006,false)}
+  ringAt(V(.042,.0,0),X,R-.105,.006,0x5b5f62,'metal',w,.09); // ниппель камеры
+  return w;
+}
+
+// --- передок: поворачивается вокруг рулевой ---
+const HUBF=V(0,GR+R,-1.25),STEM=V(0,-.42,-.62),AXIS=STEM.clone().sub(HUBF).normalize();
+const onFork=(t,x=0)=>STEM.clone().lerp(HUBF,t).add(V(x,0,0));
+const PIV=onFork(.2),front=new THREE.Group();bars.position.copy(PIV);bars.add(front);front.position.copy(PIV).negate();
+const wF=wheel(front,HUBF);
+for(const s of[-1,1]){
+  rod(onFork(.06,s*.078),onFork(.66,s*.078),.021,0xc59a2a,'metal',front);
+  rod(onFork(.6,s*.082),onFork(1,s*.086),.032,0x26282c,'paint',front,.03);
+  ringAt(onFork(.6,s*.082),AXIS,.031,.006,0x111111,'rubber',front);
+  rod(onFork(1,s*.086),onFork(1,s*.108),.016,0x5b5f62,'metal',front);
+}
+for(const t of[.08,.36]){const c=soft(.215,.038,.07,.014,0x2e3134,'metal',onFork(t),front);c.rotation.x=-Math.atan2(-AXIS.z,AXIS.y);
+  for(const s of[-1,1]){bolt(onFork(t,s*.052).add(V(0,.022,.004)),AXIS,front);ringAt(onFork(t,s*.078),AXIS,.025,.008,0x2e3134,'metal',front)}}
+rod(onFork(.02),onFork(.4),.022,0x8b8d8c,'metal',front);
+bend([onFork(.6,-.082),onFork(.54,-.05).add(V(0,.01,-.06)),onFork(.54,.05).add(V(0,.01,-.06)),onFork(.6,.082)],.012,0x26282c,'paint',front,20);
+soft(.035,.075,.05,.012,0x2e3134,'metal',onFork(.9,-.07).add(V(0,.035,.075)),front);rod(onFork(.9,-.082),onFork(.9,-.07).add(V(0,.035,.075)),.008,0x2e3134,'metal',front);
+// вынос, руль, грипсы
+const sb=soft(.085,.052,.075,.016,0x3a3d42,'metal',V(0,-.425,-.62),front);sb.rotation.x=.1;
+for(const x of[-.028,.028])for(const y of[-.012,.016])bolt(V(x,-.425+y,-.66),V(0,0,-1),front,.007);
+bolt(V(0,-.392,-.615),UP,front,.013);
+bend([V(-.385,-.388,-.575),V(-.25,-.386,-.595),V(-.13,-.398,-.62),V(-.05,-.425,-.625),V(.05,-.425,-.625),V(.13,-.398,-.62),V(.25,-.386,-.595),V(.385,-.388,-.575)],.0165,0x26282c,'metal',front,60);
+const cable=(pts)=>bend(pts,.0045,0x111111,'rubber',front,40);
+for(const s of[-1,1]){
+  const g=V(s*.27,-.386,-.593),e=V(s*.39,-.388,-.574);
+  rod(g,e,.026,0x111111,'rubber',front);
+  for(let i=1;i<9;i++)ringAt(g.clone().lerp(e,i/10),e.clone().sub(g),.026,.0022,0x161616,'rubber',front);
+  for(const k of[-.02,1.02]){const p=g.clone().lerp(e,k);ringAt(p,e.clone().sub(g),.027,.006,0x8b8d8c,'metal',front);bolt(p.clone().add(V(0,.03,0)),UP,front,.005)}
+  const m=soft(.05,.032,.032,.01,0x2e3134,'metal',V(s*.21,-.385,-.62),front);m.rotation.y=s*.12;bolt(V(s*.21,-.367,-.62),UP,front,.006);
+  bend([V(s*.21,-.388,-.63),V(s*.235,-.396,-.675),V(s*.29,-.402,-.668),V(s*.345,-.405,-.645)],.0065,0x999999,'metal',front,18);
+  ball(0x999999,'metal',V(s*.345,-.405,-.645),.009,front);
+  cable([V(s*.2,-.384,-.632),V(s*.15,-.37,-.71),V(s*.07,-.47,-.74),s<0?onFork(.55,-.11).add(V(0,0,.03)):V(.03,-.62,-.66)]);
+}
+cable([V(-.11,-.57,-.66).copy(onFork(.55,-.11)).add(V(0,0,.03)),onFork(.8,-.12).add(V(0,0,.05)),onFork(.9,-.07).add(V(0,.06,.08))]);
+rod(V(-.165,-.398,-.62),V(-.135,-.4,-.62),.02,0x1c5a40,'paint',front);soft(.025,.014,.04,.005,0x111111,'rubber',V(-.15,-.375,-.605),front); // манетка дроппера
+// фара под выносом, на нижней траверсе
+const LP=onFork(.36).add(V(0,-.015,-.06));
+rod(LP.clone().add(V(0,0,.035)),LP.clone().add(V(0,0,-.03)),.027,0x2e3134,'metal',front,.032,false);
+ringAt(LP.clone().add(V(0,0,-.031)),V(0,0,1),.03,.005,0x8b8d8c,'metal',front);
+const lens=new THREE.Mesh(new THREE.SphereGeometry(.026,16,10),new THREE.MeshBasicMaterial({color:0xd9c99a,fog:false}));lens.position.copy(LP).add(V(0,0,-.028));lens.scale.z=.4;front.add(lens);
+rod(LP.clone().add(V(0,0,.02)),onFork(.36),.01,0x111111,'rubber',front);
+// --- рама ---
+const HT0=onFork(.11),HT1=onFork(.33),ST=V(0,-.98,-.2),BB=V(0,-1.21,-.36),HUBR=V(0,GR+R,.12),SEAT=V(0,-.86,-.04);
+rod(HT0,HT1,.042,0x3a3d42,'paint',frameG);
+for(const p of[HT0,HT1])ringAt(p,AXIS,.043,.008,0x8b8d8c,'metal',frameG);
+bend([HT1.clone().add(V(0,.03,.02)),V(0,-.82,-.45),ST],.028,0x3a3d42,'paint',frameG);
+bend([HT1.clone().add(V(0,-.04,.02)),V(0,-.99,-.63),V(0,-1.14,-.47),BB],.04,0x3a3d42,'paint',frameG);
+rod(BB,ST,.028,0x3a3d42,'paint',frameG);rod(ST,SEAT,.018,0x8b8d8c,'metal',frameG);ringAt(ST,SEAT.clone().sub(ST),.03,.008,0x2e3134,'metal',frameG);
+const LINK=V(0,-1.07,-.2);
+rod(V(0,-.815,-.45),V(0,-.86,-.47),.022,0x3a3d42,'paint',frameG);
+for(const s of[-1,1]){
+  bend([V(s*.035,ST.y,ST.z),V(s*.07,-1.04,-.05),V(s*.078,HUBR.y,HUBR.z)],.015,0x3a3d42,'paint',frameG,20);
+  bend([V(s*.04,BB.y,BB.z+.03),V(s*.075,-1.22,-.14),V(s*.078,HUBR.y,HUBR.z)],.018,0x3a3d42,'paint',frameG,20);
+  for(const p of[V(s*.04,ST.y,ST.z),V(s*.045,LINK.y,LINK.z),V(s*.052,BB.y,BB.z)])bolt(p,V(s,0,0),frameG,.016);
+}
+soft(.075,.03,.1,.012,0x2e3134,'metal',LINK,frameG);
+const SH0=V(0,-.86,-.47),SH1=LINK.clone().add(V(0,.03,0));rod(SH0,SH1,.016,0x8b8d8c,'metal',frameG);rod(SH0,SH0.clone().lerp(SH1,.45),.03,0x26282c,'paint',frameG);
+for(let i=0;i<7;i++)ringAt(SH0.clone().lerp(SH1,.45+i*.075),SH1.clone().sub(SH0),.033,.007,0xc59a2a,'metal',frameG);
+const wR=wheel(frameG,HUBR);
+const sd=soft(.13,.042,.27,.019,0x111111,'rubber',SEAT.clone().add(V(0,.025,.02)),frameG);sd.rotation.x=.08;
+bend([SEAT.clone().add(V(0,.047,-.1)),SEAT.clone().add(V(0,.05,.14))],.004,0x1c5a40,'fabric',frameG,6);
+// трансмиссия и педали
+ringAt(V(.07,BB.y,BB.z),V(1,0,0),.095,.007,0x8b8d8c,'metal',frameG);ringAt(V(.08,BB.y,BB.z),V(1,0,0),.108,.006,0x26282c,'paint',frameG);
+for(let i=0;i<5;i++){const a=i*1.257;rod(V(.07,BB.y,BB.z),V(.07,BB.y+Math.cos(a)*.092,BB.z+Math.sin(a)*.092),.008,0x2e3134,'metal',frameG)}
+ringAt(V(.07,HUBR.y,HUBR.z),V(1,0,0),.05,.009,0x8b8d8c,'metal',frameG);
+for(const s of[-1,1])bend([V(.07,BB.y+s*.097,BB.z),V(.07,HUBR.y+s*.052,HUBR.z)],.007,0x55595c,'metal',frameG,4);
+bend([V(.07,HUBR.y-.052,HUBR.z),V(.08,-1.3,.07),V(.075,-1.27,.02)],.01,0x26282c,'metal',frameG,8);ringAt(V(.072,-1.3,.05),V(1,0,0),.022,.006,0x5b5f62,'metal',frameG);
+rod(V(-.11,BB.y,BB.z),V(.11,BB.y,BB.z),.02,0x2e3134,'metal',frameG);
+const PED=[V(-.15,-1.2,-.52),V(.15,-1.22,-.2)];
+PED.forEach((p,i)=>{const s=i?1:-1;rod(V(s*.1,BB.y,BB.z),V(s*.1,p.y,p.z),.018,0x26282c,'metal',frameG,.015);bolt(V(s*.11,BB.y,BB.z),V(s,0,0),frameG,.015);
+  soft(.1,.024,.1,.008,0x2e3134,'metal',p,frameG);for(let a=-1;a<2;a++)for(let b=-1;b<2;b+=2)ball(0x999999,'metal',p.clone().add(V(b*.04,.015,a*.04)),.006,frameG)});
+
+// --- ноги и обувь ---
+PED.forEach((p,i)=>{const s=i?1:-1,hip=V(s*.11,-.72,.03),knee=i?V(.16,-.99,-.27):V(-.16,-.82,-.34),ank=p.clone().add(V(0,.11,.04));
+  rod(hip,knee,.082,0x2b2e33,'fabric',frameG,.058);rod(knee,ank,.056,0x2b2e33,'fabric',frameG,.04);
+  const dir=ank.clone().sub(knee);
+  ball(0x111111,'rubber',knee.clone().add(V(0,0,-.028)),.054,frameG,.95,1.15,.8);
+  for(const k of[-.09,.14])ringAt(knee.clone().lerp(ank,k),dir,.06,.008,0x1c5a40,'fabric',frameG);
+  for(let k=0;k<3;k++)ringAt(knee.clone().lerp(ank,.76+k*.07),dir,.044-k*.001,.007,0x2b2e33,'fabric',frameG);
+  bend([hip.clone().add(V(s*.082,0,0)),knee.clone().add(V(s*.06,0,0)),ank.clone().add(V(s*.042,0,0))],.004,0x1c5a40,'fabric',frameG,20);
+  soft(.105,.03,.22,.012,0x161616,'rubber',p.clone().add(V(0,.028,-.01)),frameG);
+  soft(.098,.062,.18,.028,0x26282c,'fabric',p.clone().add(V(0,.07,-.018)),frameG);
+  ball(0x26282c,'fabric',p.clone().add(V(0,.085,.04)),.052,frameG,.95,1,1);
+  soft(.102,.016,.036,.006,0x1c5a40,'fabric',p.clone().add(V(0,.106,-.03)),frameG);
+  for(let k=0;k<3;k++)rod(p.clone().add(V(-.028,.104,-.05-k*.022)),p.clone().add(V(.028,.104,-.062-k*.022)),.0035,0x999999,'fabric',frameG)});
+
+// --- корпус и шлем: в кадре камера внутри головы, поэтому видны только со стороны ---
+const HIP=V(0,-.71,.05),CH=V(0,-.43,-.03);
+rod(HIP,CH,.12,0x1c5a40,'fabric',upper,.15);ball(0x2b2e33,'fabric',HIP,.128,upper,1.05,.85,1);
+ball(0x1c5a40,'fabric',CH.clone().add(V(0,.015,0)),.165,upper,1.1,.85,.9);
+const spine=CH.clone().sub(HIP);ringAt(HIP.clone().lerp(CH,.1),spine,.123,.012,0x111111,'rubber',upper);
+for(let k=0;k<2;k++){const f=ringAt(HIP.clone().lerp(CH,.3+k*.16),spine,.127+k*.012,.004,0x1c5a40,'fabric',upper,2.2);f.rotateZ(3.6+k)}
+for(const s of[-1,1]){rod(V(s*.19,-.37,-.03),V(s*.04,-.39,-.03),.072,0x1c5a40,'fabric',upper);
+  bend([V(s*.08,-.3,.04),V(s*.1,-.38,-.17),V(s*.085,-.55,-.14),V(s*.1,-.66,-.06)],.011,0x111111,'fabric',upper,24)}
+ball(0x2b2e33,'fabric',V(0,-.47,.11),.1,upper,.95,1.3,.7);
+bend([V(-.06,-.42,.175),V(0,-.4,.185),V(.06,-.42,.175)],.004,0x999999,'metal',upper,12);
+const HEAD=V(0,-.15,-.07);rod(CH.clone().add(V(0,.12,0)),HEAD,.055,0x2b2e33,'fabric',upper);
+ball(0x1c5a40,'paint',HEAD,.132,upper,1,1,1.12);
+// подбородок фулфейса: дуга, уходящая краями в шлем
+const chin=a=>HEAD.clone().add(V(Math.sin(a)*.128,-.085+.03*Math.abs(a)/1.9,-Math.cos(a)*.17));
+bend([-1.9,-1.3,-.65,0,.65,1.3,1.9].map(chin),.028,0x1c5a40,'paint',upper,36);
+for(let k=-1;k<2;k++)rod(chin(k*.16).add(V(0,.01,-.027)),chin(k*.16).add(V(0,-.012,-.027)),.004,0x111111,'rubber',upper);
+ball(0x26333f,'glass',HEAD.clone().add(V(0,-.008,-.095)),.082,upper,1.3,.55,.85);
+ringAt(HEAD.clone().add(V(0,-.008,0)),UP,.134,.011,0x111111,'fabric',upper);
+const vis=[-1,-.5,0,.5,1].map(a=>HEAD.clone().add(V(Math.sin(a)*.14,.072-.012*a*a,-Math.cos(a)*.175)));
+bend(vis,.011,0x26282c,'paint',upper,24);bend(vis.map(p=>p.clone().add(V(0,.008,.028))),.022,0x1c5a40,'paint',upper,24);
+for(let k=-1;k<2;k++)bend([-.9,-.3,.3,.9].map(a=>HEAD.clone().add(V(k*.052,Math.cos(a)*(.133-Math.abs(k)*.01),Math.sin(a)*.148))),.006,0x111111,'rubber',upper,16);
+
+// --- руки: тянутся к грипсам при повороте ---
+const limb=(r0,r1,c,t)=>put(new THREE.CylinderGeometry(r1,r0,1,16,1,true),c,t,V(0,0,0),frameG);
+const stretch=(m,a,b)=>{const v=b.clone().sub(a),l=v.length();m.position.copy(a).addScaledVector(v,.5);m.scale.y=l;m.quaternion.setFromUnitVectors(UP,v.divideScalar(l))};
+const arms=[-1,1].map(s=>{
+  const sh=V(s*.21,-.35,-.02),elb=V(s*.43,-.43,-.27);
+  const A={s,sh,elb,grip:V(s*.325,-.387,-.584),fore:limb(.05,.032,0x2b2e33,'fabric'),up:limb(.074,.052,0x1c5a40,'fabric'),
+    seam:limb(.0045,.0045,0x1c5a40,'fabric'),stripe:limb(.0045,.0045,0x1c5a40,'fabric'),rings:[],hand:new THREE.Group()};
+  ball(0x1c5a40,'fabric',sh,.074,upper);ball(0x2b2e33,'fabric',elb,.056,frameG);soft(.085,.09,.075,.03,0x111111,'rubber',elb.clone().add(V(s*.014,-.005,.008)),frameG);
+  stretch(A.up,sh,elb);stretch(A.seam,sh.clone().add(V(0,.074,0)),elb.clone().add(V(0,.053,0)));
+  for(let k=0;k<3;k++){const q=put(new THREE.TorusGeometry(.055+k*.004,.0065,8,20),0x1c5a40,'fabric',elb.clone().lerp(sh,.16+k*.09),frameG);q.quaternion.setFromUnitVectors(V(0,0,1),sh.clone().sub(elb).normalize());q.rotateX(.18*(k-1))}
+  for(const[t,r,c,th]of[[.12,.0475,0x2b2e33,.005],[.2,.046,0x2b2e33,.005],[.72,.038,0x1c5a40,.008],[.86,.036,0x111111,.009]])
+    A.rings.push({m:put(new THREE.TorusGeometry(r,th,8,20),c,'fabric',V(0,0,0),frameG),t});
+  // перчатка: ладонь, пальцы вокруг грипсы, защита костяшек
+  front.add(A.hand);A.hand.position.copy(A.grip);const H=A.hand,X=V(1,0,0);
+  soft(.085,.042,.06,.019,0x16402f,'fabric',V(0,.026,.012),H);
+  for(let k=0;k<4;k++){const x=(k-1.5)*.021,f=ringAt(V(x,0,0),X,.035,.0105,k%2?0x16402f:0x1c5a40,'fabric',H,4.2);f.rotation.set(0,Math.PI/2,-.5,'YXZ');
+    soft(.017,.012,.024,.005,0x111111,'rubber',V(x,.05,-.006),H)}
+  bend([V(-s*.032,.016,.026),V(-s*.052,-.012,.008),V(-s*.048,-.028,-.018)],.012,0x16402f,'fabric',H,12);ball(0x16402f,'fabric',V(-s*.048,-.028,-.018),.012,H);
+  rod(V(0,.022,.028),V(s*.012,.012,.062),.031,0x16402f,'fabric',H,.034);ringAt(V(s*.012,.012,.058),V(s*.2,-.2,.6),.033,.007,0x111111,'fabric',H);
+  return A});
+
+// --- мягкая тень ---
+const shTex=canvasTex(64,64,(g,w)=>{const r=g.createRadialGradient(32,32,2,32,32,32);r.addColorStop(0,'rgba(0,0,0,1)');r.addColorStop(.55,'rgba(0,0,0,.6)');r.addColorStop(1,'rgba(0,0,0,0)');g.fillStyle=r;g.fillRect(0,0,w,w)});
+for(const[w,l,z,op,y]of[[.95,2.5,-.5,.5,.006],[.3,.62,HUBF.z,.75,.009],[.3,.62,HUBR.z,.75,.012]]){
+  const m=new THREE.Mesh(new THREE.PlaneGeometry(w,l),new THREE.MeshBasicMaterial({map:shTex,transparent:true,opacity:op,depthWrite:false,fog:false,polygonOffset:true,polygonOffsetFactor:-4}));
+  m.rotation.x=-Math.PI/2;m.position.set(0,GR+y,z);m.renderOrder=1;shad.add(m)}
+
+upper.visible=false;
+let steerA=0;const qs2=new THREE.Quaternion();
+function pose(dt,steer){
+  steerA+=(-steer*.22-steerA)*Math.min(1,dt*10);
+  bars.quaternion.setFromAxisAngle(AXIS,steerA);
+  qs2.copy(bars.quaternion);
+  for(const A of arms){
+    const w=A.grip.clone().add(V(A.s*.012,.012,.062)).add(front.position).applyQuaternion(qs2).add(bars.position);
+    stretch(A.fore,A.elb,w);stretch(A.stripe,A.elb.clone().add(V(0,.051,0)),w.clone().add(V(0,.033,0)));
+    for(const{m,t}of A.rings){m.position.copy(A.elb).lerp(w,t);m.quaternion.setFromUnitVectors(V(0,0,1),w.clone().sub(A.elb).normalize())}
+  }
+  wF.rotation.x=wR.rotation.x=-d/R;
+  shad.position.y=-(typeof h==='number'?h:0);shad.visible=!(h>2.5);
+}
+rig.traverse(o=>{if(o.isMesh){o.material.fog=false;const U=o.material.userData.U;if(U)U.uWear.value=.3}});
+// склеиваем детали одного материала: сотни деталей становятся десятками вызовов отрисовки
+for(const A of arms){A.fore.userData.dyn=A.up.userData.dyn=A.seam.userData.dyn=A.stripe.userData.dyn=1;for(const{m}of A.rings)m.userData.dyn=1}
+function weld(g){
+  const bags=new Map();
+  for(const o of[...g.children]){
+    if(!o.isMesh){weld(o);continue}
+    if(o.userData.dyn)continue;
+    o.updateMatrix();const q=(o.geometry.index?o.geometry.toNonIndexed():o.geometry.clone()).applyMatrix4(o.matrix);
+    (bags.get(o.material)||bags.set(o.material,[]).get(o.material)).push(q);g.remove(o);
+  }
+  for(const[m,list]of bags){
+    const G=new THREE.BufferGeometry();
+    for(const[k,n]of[['position',3],['normal',3],['uv',2]]){
+      const a=new Float32Array(list.reduce((s,q)=>s+q.attributes.position.count*n,0));let i=0;
+      for(const q of list){if(q.attributes[k])a.set(q.attributes[k].array,i);i+=q.attributes.position.count*n}
+      G.setAttribute(k,new THREE.BufferAttribute(a,n));
+    }
+    g.add(new THREE.Mesh(G,m));
+  }
+}
+[frameG,front,upper].forEach(weld);
+rig.traverse(o=>{if(o.isMesh)o.material.fog=false});
 const head1=new THREE.SpotLight(0xffe6c0,1.25,48,.62,.75,1);head1.position.set(0,-.2,-.5);head1.target.position.set(0,-2.2,-12);cam.add(head1);cam.add(head1.target);
 const fill=new THREE.PointLight(0xb8c8f0,.35,2.6,1);fill.position.set(0,.25,-.35);cam.add(fill);
-tube([0,Y0+.025,Z0-.01],[0,Y0+.025,Z0-.08],.033,0x22252a,bars);
-const lens=new THREE.Mesh(new THREE.SphereGeometry(.024,12,8),new THREE.MeshBasicMaterial({color:0xd9c99a,fog:false}));lens.position.set(0,Y0+.025,Z0-.085);bars.add(lens);
 // ===== ИГРА =====
 const keys={L:0,R:0,B:0,J:0};
 for(const k in keys){
@@ -773,7 +966,7 @@ function frame(now){
   cam.position.copy(P(d,u,1.55+h+shake));
   const a=head(d+5),pitch=-Math.atan2(at(Y,d)-at(Y,d+9),9)-.16,steer=keys.R-keys.L;
   cam.rotation.set(pitch,-a,-steer*.05,'YXZ');
-  bars.rotation.y+=(-steer*.22-bars.rotation.y)*Math.min(1,dt*10);
+  pose(dt,steer);
   rig.position.y=shake*.8;
   hud();night(now);volume(now,vol,moon);reflections();cull();present();
   requestAnimationFrame(frame);
