@@ -92,13 +92,139 @@ const ren=new THREE.WebGLRenderer({antialias:true});
 ren.setPixelRatio(Math.min(devicePixelRatio,1.75));
 document.body.prepend(ren.domElement);
 const sc=new THREE.Scene();
-sc.background=new THREE.Color(0xa9cbe0);sc.fog=new THREE.Fog(0xa9cbe0,35,150);
+sc.background=new THREE.Color(0xbcc5cb);sc.fog=new THREE.Fog(0xbcc5cb,35,150);
 const cam=new THREE.PerspectiveCamera(72,2,.05,400);
 const resize=()=>{ren.setSize(innerWidth,innerHeight);cam.aspect=innerWidth/innerHeight;cam.updateProjectionMatrix()};
 addEventListener('resize',resize);resize();
-sc.add(new THREE.HemisphereLight(0xffffff,0x4a5a33,.85));
-const sun=new THREE.DirectionalLight(0xfff0d0,.65);sun.position.set(30,60,20);sc.add(sun);
-const mat=(c,o={})=>new THREE.MeshLambertMaterial(Object.assign({color:c,flatShading:true,side:THREE.DoubleSide},o));
+sc.add(new THREE.HemisphereLight(0xe8eef4,0x8a8780,1.15));
+const sun=new THREE.DirectionalLight(0xe6eaee,.28);sun.position.set(30,60,20);sc.add(sun);
+// ===== PBR-ТЕКСТУРЫ: цвет, рельеф, шероховатость. Всё рисуется кодом =====
+const TS=256;
+const hsh=(x,y,s)=>{let n=Math.imul(x,374761393)+Math.imul(y,668265263)+Math.imul(s,2246822519)|0;n=Math.imul(n^(n>>>13),1274126177);return((n^(n>>>16))>>>0)/4294967295};
+// бесшовный шум: px,py - число ячеек на текстуру
+function vn(u,v,px,py,s){const x=u*px,y=v*py,i=Math.floor(x),j=Math.floor(y);let fx=x-i,fy=y-j;fx*=fx*(3-2*fx);fy*=fy*(3-2*fy);
+  const h=(a,b)=>hsh(((a%px)+px)%px,((b%py)+py)%py,s);return(h(i,j)*(1-fx)+h(i+1,j)*fx)*(1-fy)+(h(i,j+1)*(1-fx)+h(i+1,j+1)*fx)*fy}
+const fbm=(u,v,p,s,o=4)=>{let a=.5,r=0;for(let k=0;k<o;k++){r+=a*vn(u,v,p<<k,p<<k,s+k);a*=.5}return r/(1-Math.pow(.5,o))};
+// ячейки: расстояние до границы (для трещин и камней)
+function cell(u,v,p,s){const x=u*p,y=v*p,i=Math.floor(x),j=Math.floor(y);let a=9,b=9,id=0;
+  for(let q=-1;q<2;q++)for(let w=-1;w<2;w++){const ci=i+q,cj=j+w,mi=((ci%p)+p)%p,mj=((cj%p)+p)%p,dx=ci+hsh(mi,mj,s)-x,dy=cj+hsh(mi,mj,s+9)-y,d=Math.hypot(dx,dy);
+    if(d<a){b=a;a=d;id=hsh(mi,mj,s+17)}else if(d<b)b=d}
+  return[b-a,id]}
+const clamp=x=>x<0?0:x>1?1:x;
+const crack=(u,v,p,s,w)=>{const[e]=cell(u+fbm(u,v,8,s+5)*.08,v+fbm(u,v,8,s+6)*.08,p,s);return e<w&&fbm(u,v,4,s+7)>.56?1-e/w:0};
+const scratch=(u,v,s)=>{let r=0;for(let k=0;k<2;k++){const a=vn(k?u+v:u-v,k?u-v:u+v,3,97,s+k);if(a>.9&&vn(u,v,9,9,s+3+k)>.6)r=(a-.9)*10}return r};
+// каждая функция возвращает [яркость, высота, шероховатость, тон r, тон g, тон b]
+const RECIPE={
+  brick(u,v){const rows=16,row=Math.floor(v*rows),uu=u*6+(row%2)*.5,col=Math.floor(uu)%6,fx=uu-Math.floor(uu),fy=v*rows-row;
+    const mortar=fx<.045||fy<.12,id=hsh(col,row,3),n=fbm(u,v,16,11),chip=fbm(u,v,24,12)>.7&&(fx<.16||fy<.3);
+    if(mortar)return[1.02+n*.2,.15+n*.1,.95,1,1.04,1.1];
+    const c=crack(u,v,5,21,.04);return[.7+id*.45+n*.25-c*.5-(chip?.18:0),.75+n*.2-c*.5-(chip?.35:0),.82+n*.15,1,.9+id*.12,.86+id*.16]},
+  plaster(u,v){const n=fbm(u,v,8,31),f=fbm(u,v,64,32,2),c=crack(u,v,4,33,.035),peel=fbm(u,v,5,34)>.66;
+    return[(peel?.78:1)+n*.22-.1+f*.08-c*.45,(peel?.3:.6)+f*.2-c*.4,.85+n*.1,1,peel?.93:1,peel?.86:1]},
+  concrete(u,v){const n=fbm(u,v,6,41),f=fbm(u,v,64,42,2),c=crack(u,v,5,43,.045),pit=vn(u,v,80,80,44)>.83;
+    return[.82+n*.35+f*.14-c*.5-(pit?.2:0),.55+f*.3-c*.5-(pit?.3:0),.9-n*.15,1,1,.98]},
+  asphalt(u,v){const g=vn(u,v,110,110,51),n=fbm(u,v,6,52),c=crack(u,v,4,53,.05),oil=fbm(u,v,3,54)>.68;
+    return[.75+g*.45+n*.2-c*.55-(oil?.2:0),.4+g*.55-c*.4,oil?.45:.92,1,1,1.02]},
+  cobble(u,v){const n=fbm(u,v,16,55),f=vn(u,v,90,90,56);return[.85+n*.3+f*.12,.35+n*.45+f*.2,.75+n*.2,1,1,1]},
+  metal(u,v){const n=fbm(u,v,8,61),brush=vn(u,v,4,128,62),rust=clamp((fbm(u,v,7,63,5)-.6)*5),s=scratch(u,v,64);
+    return[.9+brush*.2+n*.1+s*.5,.6-rust*.15+n*.05-s*.2,rust>.3?.9:.32+n*.2,1+rust*.45,1-rust*.08,1-rust*.4]},
+  paint(u,v){const n=fbm(u,v,8,71),chip=fbm(u,v,14,72,5)>.7,s=scratch(u,v,73),streak=vn(u,v,40,3,74);
+    return[chip?.62+n*.2:.95+n*.14+s*.4-streak*.08,chip?.35:.65+n*.05-s*.3,chip?.85:.42+n*.2,1,chip?.95:1,chip?.9:1]},
+  wood(u,v){const w=fbm(u,v,4,81),g=Math.sin((u*14+w*3)*Math.PI*2),f=vn(u,v,128,6,82),c=crack(u,v,6,83,.03);
+    return[.88+g*.12+f*.24-.1-c*.4+w*.15,.55+g*.15+f*.25-c*.4,.68+f*.25,1.04,1,.92]},
+  bark(u,v){const w=fbm(u,v,4,91),r=Math.abs(vn(u+w*.12,v,22,5,92)-.5)*2,f=fbm(u,v,48,93,3),moss=clamp((fbm(u,v,5,94)-.55)*5);
+    return[.55+r*.55+f*.3,r*.8+f*.2+moss*.15,.93,1-moss*.3,1+moss*.3,1-moss*.45]},
+  soil(u,v){const n=fbm(u,v,5,101,5),[e,id]=cell(u,v,26,102),peb=id>.72&&e>.12,root=crack(u,v,4,103,.06);
+    return[peb?.82+id*.2:.7+n*.55-root*.25,peb?.85:n*.55+root*.25,peb?.7:n<.4?.45:.96,1,peb?1:.96,peb?1:.9]},
+  moss(u,v){const n=fbm(u,v,6,111,5),b=vn(u,v,100,100,112),dry=clamp((fbm(u,v,4,113)-.55)*4),blade=vn(u+n*.05,v,120,24,114);
+    return[.6+n*.45+b*.25+blade*.2,b*.45+blade*.35+n*.2,.96,1+dry*.4,1+dry*.08,.9-dry*.2]},
+  leaves(u,v){const[e,id]=cell(u,v,18,121),f=fbm(u,v,48,122,3);return[.65+id*.5+f*.2-(e<.08?.25:0),id*.5+e*.4+f*.2,.82,.95+id*.1,1.02,.9]},
+  stone(u,v){const n=fbm(u,v,5,131,5),f=vn(u,v,90,90,132),c=crack(u,v,4,133,.07),moss=clamp((fbm(u,v,4,134)-.6)*5);
+    return[.7+n*.45+f*.14-c*.45,n*.7+f*.2-c*.4,.88,1-moss*.28,1+moss*.12,1-moss*.4]},
+  tiles(u,v){const row=Math.floor(v*10),uu=u*9+(row%2)*.5,col=Math.floor(uu)%9,fx=uu-Math.floor(uu),fy=v*10-row,id=hsh(col,row,141),n=fbm(u,v,16,142),gap=fx<.07||fy<.1;
+    return[gap?.45:.75+id*.4+n*.2,gap?.05:.4+Math.sin(fx*Math.PI)*.4+fy*.2,.7+n*.2,1,.97,.95]},
+  glass(u,v){const d=fbm(u,v,5,151),drip=clamp((vn(u,v,36,3,152)-.6)*3);return[.92+d*.18+drip*.2,.5,.08+drip*.4+clamp((d-.55)*3)*.5,.96,1,1.06]},
+  fabric(u,v){const w=(Math.sin(u*TS*Math.PI/2)*Math.sin(v*TS*Math.PI/2)),n=fbm(u,v,6,161),fold=fbm(u,v,4,162);
+    return[.92+w*.14+n*.16,.5+w*.25+fold*.4,.96,1,1,1]},
+  rubber(u,v){const n=fbm(u,v,32,171,3),[e]=cell(u,v,20,172);return[.9+n*.25,e<.15?.1:.7+n*.2,.88,1,1,1]},
+};
+// метров на одну текстуру, сила рельефа, металличность
+const LOOK={brick:[1.6,.02,0],plaster:[2.6,.012,0],concrete:[2.2,.014,0],asphalt:[2.4,.012,0],cobble:[.6,.015,0],metal:[.9,.004,.45],paint:[1.1,.004,.05],wood:[1.3,.012,0],
+  bark:[1.2,.045,0],soil:[2.8,.05,0],moss:[2.4,.06,0],leaves:[.7,.04,0],stone:[1.4,.06,0],tiles:[2,.04,0],glass:[2,.002,.2],fabric:[.22,.004,0],rubber:[.3,.006,0]};
+const cache={};
+function textures(type){
+  if(cache[type])return cache[type];
+  const a=new Uint8Array(TS*TS*4),r=new Uint8Array(TS*TS*4),f=RECIPE[type];
+  for(let y=0,i=0;y<TS;y++)for(let x=0;x<TS;x++,i+=4){
+    const[l,h,ro,cr,cg,cb]=f(x/TS,y/TS);
+    a[i]=clamp(l*cr*.72)*255;a[i+1]=clamp(l*cg*.72)*255;a[i+2]=clamp(l*cb*.72)*255;a[i+3]=clamp(h)*255;
+    r[i]=r[i+1]=r[i+2]=clamp(ro)*255;r[i+3]=255;
+  }
+  const make=d=>{const t=new THREE.DataTexture(d,TS,TS,THREE.RGBAFormat);t.wrapS=t.wrapT=THREE.RepeatWrapping;t.magFilter=THREE.LinearFilter;
+    t.minFilter=THREE.LinearMipmapLinearFilter;t.generateMipmaps=true;t.anisotropy=4;t.needsUpdate=true;return t};
+  return cache[type]=[make(a),make(r)];
+}
+const KIND={};
+for(const[k,list]of Object.entries({
+  brick:'b98f6e a9624a 96705a c08a5a 7d4f42',plaster:'c7ab7c 8f9a8a 9c8f9e 7f95a6 bfa48f a8a296',
+  concrete:'6f6a63 776f64 6a665e 6f685e 5f5750 77706a 8a8379',asphalt:'5d5c5e',cobble:'636161 57575b 69645e',
+  tiles:'8a4434 6e3b30 55504c 9a5a3c',glass:'26333f 31465a 1d2730 44586b 2b3b3a d9a85a',
+  metal:'8b8d8c 5b5f62 2e3134 2d3236 c9b878 3a3e42 333a3c 55595c 3a3d42 26282c 999999',
+  wood:'4a4038 4d3224 2f4a40 5a2f2a 7a4a34 7a5434 5a4332 4a3420 8a6236 7a5530 9a7444 b08a58 9c774a 7a5a36',
+  bark:'5b4230',soil:'8a7358',moss:'6d6a3c 4c7a35',leaves:'3f6b32 4f7a38 3d6a30 55803a 6d8a3c 345a2c 2f5f30 3d7438 a8434a',
+  stone:'8b8880 77746d',fabric:'16402f 1c5a40 2b2e33',rubber:'111111 161616'}))for(const h of list.split(' '))KIND[parseInt(h,16)]=k;
+const kindOf=c=>KIND[c]||'paint';
+function mat(c,o={},type=kindOf(c),box=false){
+  const[scale,bump,metal]=LOOK[type],[ta,tr]=textures(type);
+  const m=new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:1,metalness:metal,flatShading:true,side:THREE.DoubleSide},o));
+  const U={tA:{value:ta},tR:{value:tr},uScale:{value:1/scale},uBump:{value:bump},uWear:{value:1},uBox:{value:box?1:0}};
+  m.userData.U=U;
+  m.onBeforeCompile=s=>{
+    Object.assign(s.uniforms,U);
+    s.vertexShader='varying vec3 vP,vN,vQ,vS;\n'+s.vertexShader.replace('#include <begin_vertex>',`#include <begin_vertex>
+      vec3 sz=vec3(length(modelMatrix[0].xyz),length(modelMatrix[1].xyz),length(modelMatrix[2].xyz)),off=vec3(0.);
+      #ifdef USE_INSTANCING
+        sz*=vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz));
+        off=fract(instanceMatrix[3].xyz*.1373)*11.;
+      #endif
+      vQ=position;vS=sz;vP=position*sz+off;vN=normal/max(sz,vec3(.001));`);
+    s.fragmentShader=`uniform sampler2D tA,tR;uniform float uScale,uBump,uWear,uBox;varying vec3 vP,vN,vQ,vS;
+      float h3(vec3 p){p=fract(p*.3183+.1);p*=17.;return fract(p.x*p.y*p.z*(p.x+p.y+p.z));}
+      float n3(vec3 x){vec3 i=floor(x),f=fract(x);f=f*f*(3.-2.*f);
+        return mix(mix(mix(h3(i),h3(i+vec3(1,0,0)),f.x),mix(h3(i+vec3(0,1,0)),h3(i+vec3(1,1,0)),f.x),f.y),
+          mix(mix(h3(i+vec3(0,0,1)),h3(i+vec3(1,0,1)),f.x),mix(h3(i+vec3(0,1,1)),h3(i+vec3(1,1,1)),f.x),f.y),f.z);}
+      vec4 pA;float pR;
+      // два слоя со сдвигом и поворотом: рисунок не повторяется плиткой
+      void surf(){
+        vec3 w=pow(abs(normalize(vN)),vec3(8.));w/=w.x+w.y+w.z;
+        vec3 p=vP*uScale;
+        vec2 uv=w.x>w.y&&w.x>w.z?p.zy:(w.y>w.z?p.xz:p.xy);
+        float k=smoothstep(.35,.65,n3(vP*uScale*.9+7.));
+        vec2 uv2=uv+vec2(.37,.61)+vec2(n3(vP*.31),n3(vP*.29+5.))*.6;
+        pA=mix(texture2D(tA,uv),texture2D(tA,uv2),k);
+        pR=mix(texture2D(tR,uv).g,texture2D(tR,uv2).g,k);
+      }
+    `+s.fragmentShader
+    .replace('#include <map_fragment>',`surf();
+      float big=n3(vP*.23),mid=n3(vP*1.3+3.);
+      float dirt=smoothstep(.52,.8,n3(vP*.7+11.))*uWear;
+      float drip=smoothstep(.55,.85,n3(vec3(vP.x*5.,vP.y*.35,vP.z*5.)))*(1.-abs(normalize(vN).y))*uWear;
+      diffuseColor.rgb*=pA.rgb*1.38*(1.+(big-.5)*.3*uWear+(mid-.5)*.14);
+      diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*vec3(.62,.55,.45),dirt*.7);
+      diffuseColor.rgb*=1.-drip*.28;
+      float edge=0.;
+      if(uBox>.5){vec3 e=(.5-abs(vQ))*vS;float a=min(e.x,min(e.y,e.z)),c=max(e.x,max(e.y,e.z)),m=e.x+e.y+e.z-a-c;
+        edge=(1.-smoothstep(0.,.05,m))*smoothstep(.3,.7,n3(vP*9.))*uWear;
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuseColor.rgb*1.35+.04,edge);}`)
+    .replace('#include <roughnessmap_fragment>','float roughnessFactor=clamp(roughness*pR+dirt*.15-edge*.2,.05,1.);')
+    .replace('#include <normal_fragment_maps>',`{ // рельеф из карты высот
+      vec3 sx=dFdx(-vViewPosition),sy=dFdy(-vViewPosition),r1=cross(sy,normal),r2=cross(normal,sx);
+      float det=dot(sx,r1),hx=dFdx(pA.a)*uBump,hy=dFdy(pA.a)*uBump;
+      vec3 g=sign(det)*(hx*r1+hy*r2);
+      normal=normalize(abs(det)*normal-g);}`);
+  };
+  return m;
+}
 let root,seed=7;const rnd=()=>(seed=(seed*16807)%2147483647)/2147483647;
 
 function strip(a,ha,b,hb,color,jit){
@@ -111,7 +237,7 @@ function strip(a,ha,b,hb,color,jit){
   g.setAttribute('position',new THREE.Float32BufferAttribute(v,3));
   g.setAttribute('color',new THREE.Float32BufferAttribute(col,3));
   g.setIndex(ix);g.computeVertexNormals();
-  root.add(new THREE.Mesh(g,mat(0xffffff,{vertexColors:true})));
+  root.add(new THREE.Mesh(g,mat(0xffffff,{vertexColors:true,flatShading:false},kindOf(color))));
 }
 const W=2.4;
 // близко ли точка к любому участку трассы
@@ -168,7 +294,7 @@ function buildCity(){
     roof:new THREE.CylinderGeometry(.577,.577,1,3).rotateX(-Math.PI/2)};
   // деталь: вид, участок трассы, позиция, размер, поворот, цвет
   function add(g,d,p,sx,sy,sz,ry,c,shade=.14,rz=0){
-    const k=(d/50|0)+'|'+g;
+    const k=(d/60|0)+'|'+g+'|'+kindOf(c);
     (bags[k]||(bags[k]=[])).push([p,sx,sy,sz,ry,col.set(c).multiplyScalar(1-shade/2+rnd()*shade).getHex(),rz]);
   }
   const pick=a=>a[rnd()*a.length|0],rr=(a,b)=>a+rnd()*(b-a);
@@ -261,9 +387,9 @@ function buildCity(){
   }
   root.add(new THREE.LineSegments(new THREE.BufferGeometry().setFromPoints(wires),new THREE.LineBasicMaterial({color:0x22262a})));
   // собираем в InstancedMesh по участкам, чтобы не рисовать невидимое
-  const white=mat(0xffffff),o=new THREE.Object3D(),chunks={};
+  const mats={},o=new THREE.Object3D(),chunks={};
   for(const k in bags){
-    const[n,g]=k.split('|'),list=bags[k],m=new THREE.InstancedMesh(geo[g],white,list.length);
+    const[n,g,type]=k.split('|'),list=bags[k],m=new THREE.InstancedMesh(geo[g],mats[g+type]||(mats[g+type]=mat(0xffffff,{},type,g==='box')),list.length);
     const c=chunks[n]||(chunks[n]={group:new THREE.Group(),box:new THREE.Box3(),count:0});
     list.forEach(([p,sx,sy,sz,ry,hex,rz],i)=>{o.position.copy(p);o.scale.set(sx,sy,sz);o.rotation.set(0,ry,rz);o.updateMatrix();m.setMatrixAt(i,o.matrix);m.setColorAt(i,col.setHex(hex));c.box.expandByPoint(p)});
     m.frustumCulled=false;c.count+=list.length;c.group.add(m);
@@ -339,7 +465,7 @@ for(const s of[-1,1]){
 }
 tube([0,Y0-.1,Z0+.1],[0,Y0-.5,Z0+.5],.035,0x3a3d42,rig);
 const wheel=mesh(new THREE.TorusGeometry(.33,.05,8,24),0x161616,0,Y0-.66,Z0-.22,bars);wheel.rotation.y=Math.PI/2;
-rig.traverse(o=>{if(o.isMesh)o.material.fog=false});
+rig.traverse(o=>{if(o.isMesh){o.material.fog=false;o.material.userData.U.uWear.value=.15}});
 
 // ===== ИГРА =====
 const keys={L:0,R:0,B:0,J:0};
