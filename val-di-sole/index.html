@@ -177,7 +177,7 @@ for(const[k,list]of Object.entries({
   bark:'5b4230',soil:'8a7358',moss:'6d6a3c 4c7a35',leaves:'3f6b32 4f7a38 3d6a30 55803a 6d8a3c 345a2c 2f5f30 3d7438 a8434a',
   stone:'8b8880 77746d',fabric:'16402f 1c5a40 2b2e33',rubber:'111111 161616'}))for(const h of list.split(' '))KIND[parseInt(h,16)]=k;
 const kindOf=c=>KIND[c]||'paint';
-let sources=[],flames=[];
+let sources=[],flames=[],vol=[];
 const hp=(x,y,z,k=0)=>hsh(Math.round(x*7),Math.round(y*7)+k*131,Math.round(z*7));
 const canvasTex=(w,h,f)=>{const c=document.createElement('canvas');c.width=w;c.height=h;f(c.getContext('2d'),w,h);const t=new THREE.CanvasTexture(c);t.anisotropy=4;return t};
 const winTex=canvasTex(64,96,(g,w,h)=>{const gr=g.createLinearGradient(0,0,0,h);gr.addColorStop(0,'#fff');gr.addColorStop(1,'#8a7a6a');g.fillStyle=gr;g.fillRect(0,0,w,h);
@@ -344,7 +344,7 @@ function buildCity(){
     if(kindOf(c)==='glass'&&(c===0xd9a85a||h<.38)){key=(d/60|0)+'|'+g+'|lit';
       hex=[0xd9974a,0xcf8438,0xd6ac66,0xc99a5c,0x86a9c4,0xb06a50][hp(p.x,p.y,p.z,1)*6|0];
       if(p.y-at(Y,d)<2.6&&hp(p.x,p.y,p.z,2)<.5)sources.push({p:p.clone(),d,c:hex,i:.7,r:9})}
-    if(c===0xc9b878&&h<.82){key=(d/60|0)+'|'+g+'|lamp';hex=h<.6?0xdfa65a:0x9fc0d8;sources.push({p:p.clone().add(new THREE.Vector3(0,-.3,0)),d,c:hex,i:1.5,r:17})}
+    if(c===0xc9b878&&h<.82){key=(d/60|0)+'|'+g+'|lamp';hex=h<.6?0xdfa65a:0x9fc0d8;sources.push({p:p.clone().add(new THREE.Vector3(0,-.3,0)),d,c:hex,i:1.5,r:17,cone:Math.max(1.5,p.y-at(Y,d))})}
     if(g==='box'&&sx===.08&&sz===1.3)signs.push({p:p.clone(),d,ry,c});
     (bags[key]||(bags[key]=[])).push([p,sx,sy,sz,ry,hex,rz]);
   }
@@ -492,9 +492,9 @@ function load(m){
   for(const w of worlds)if(w)w.root.visible=false;
   if(!worlds[m]){
     root=new THREE.Group();sc.add(root);seed=m?4242:7;index();
-    sources=[];flames=[];const c=m?buildCity():(buildForest(),[]);buildCommon();nightProps(m);worlds[m]={root,ramps,rocks,chunks:c,sources,flames};
+    sources=[];flames=[];const c=m?buildCity():(buildForest(),[]);buildCommon();nightProps(m);const vol=volProps(sources);worlds[m]={root,ramps,rocks,chunks:c,sources,flames,vol};
   }
-  const w=worlds[m];w.root.visible=true;({root,ramps,rocks,chunks,sources,flames}=w);
+  const w=worlds[m];w.root.visible=true;({root,ramps,rocks,chunks,sources,flames,vol}=w);
   $('m0').classList.toggle('sel',!m);$('m1').classList.toggle('sel',!!m);
   $('msg').textContent=ABOUT[m];$('go').textContent='Старт';store();reset();
 }
@@ -545,7 +545,7 @@ function nightProps(m){
   if(!m){
     const bulb=new THREE.SphereGeometry(.17,12,9);
     for(let d=8,i=0;d<LEN;d+=12,i++){const sd=i%2?1:-1;if(hp(d,sd,1)<.2)continue;
-      const c=[0xdfa65a,0xdfa65a,0xd98a44,0x8fc4b0][hp(d,sd,2)*4|0],p=P(d,sd*(W+.25),1.3);box(bulb,c,p);const st=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,1.2,6),mat(0x2d3236));st.position.copy(p).y-=.65;root.add(st);sources.push({p,d,c,i:1.25,r:14})}
+      const c=[0xdfa65a,0xdfa65a,0xd98a44,0x8fc4b0][hp(d,sd,2)*4|0],p=P(d,sd*(W+.25),1.3);box(bulb,c,p);const st=new THREE.Mesh(new THREE.CylinderGeometry(.035,.045,1.2,6),mat(0x2d3236));st.position.copy(p).y-=.65;root.add(st);sources.push({p,d,c,i:1.25,r:14,cone:1.3})}
     const flame=new THREE.ConeGeometry(.3,.9,7),log=new THREE.CylinderGeometry(.09,.11,1.1,6);
     for(let d=45,i=0;d<LEN;d+=140,i++){const sd=i%2?1:-1,base=P(d,sd*4.1,-.05);
       for(let k=0;k<3;k++){const l=new THREE.Mesh(log,mat(0x5b4230));l.position.copy(base);l.position.y+=.1;l.rotation.set(Math.PI/2,k*2.1,0,'YXZ');root.add(l)}
@@ -599,6 +599,57 @@ function present(){
   bright.uniforms.t.value=sceneRT.texture;bright.uniforms.px.value.set(1/sceneRT.width,1/sceneRT.height);draw(bright,bA);
   blurInto(bA.texture,bA,bB);blurInto(bA.texture,cA,cB);
   mix2.uniforms.t.value=sceneRT.texture;mix2.uniforms.a.value=bA.texture;mix2.uniforms.b.value=cA.texture;draw(mix2,null);
+}
+// ===== ОБЪЁМНЫЙ СВЕТ =====
+let VOL=1;
+const volU={k:{value:VOL},time:{value:0}};
+const DITHER='float dith(){return (fract(sin(dot(gl_FragCoord.xy,vec2(12.9898,78.233)))*43758.5453)-.5)/255.;}';
+// сложение «экраном»: ничего не уходит в белое
+const volMat=(uniforms,vs,fs,side)=>new THREE.ShaderMaterial({uniforms:Object.assign({},volU,uniforms),vertexShader:vs,fragmentShader:'uniform float k,time;'+DITHER+fs,
+  transparent:true,depthWrite:false,side:side||THREE.FrontSide,blending:THREE.CustomBlending,blendSrc:THREE.OneFactor,blendDst:THREE.OneMinusSrcColorFactor});
+const coneVS=`varying vec3 vn,vp,wp;varying float h;void main(){h=uv.y;vn=normalize(normalMatrix*normal);vec4 w=modelMatrix*vec4(position,1.);wp=w.xyz;vec4 m=viewMatrix*w;vp=m.xyz;gl_Position=projectionMatrix*m;}`;
+const coneFS=`uniform vec3 col;varying vec3 vn,vp,wp;varying float h;void main(){
+  float soft=pow(abs(dot(normalize(vn),normalize(-vp))),1.8);
+  float fall=smoothstep(0.,.45,h)*(1.-.35*smoothstep(.8,1.,h))*(.45+.55*h);
+  float l=length(vp),near=smoothstep(3.5,11.,l),far=1.-smoothstep(60.,125.,l);
+  float mist=.86+.14*sin(wp.x*1.7+time*.5)*sin(wp.y*2.3-time*.35)*sin(wp.z*1.3+time*.2);
+  float a=soft*fall*near*far*mist*k;
+  gl_FragColor=vec4(max(col*a*1.2+dith()*step(.002,a),0.),1.);}`;
+const haloVS=`uniform float size;varying vec2 q;varying float l;void main(){q=position.xy*2.;vec4 m=modelViewMatrix*vec4(0.,0.,0.,1.);l=length(m.xyz);
+  m.xyz*=1.-min(.5,.7/l);m.xy+=position.xy*size*(1.-min(.5,.7/l));gl_Position=projectionMatrix*m;}`;
+const haloFS=`uniform vec3 col;uniform float power;varying vec2 q;varying float l;void main(){
+  float r=length(q),g=max(0.,1.-r);g=g*g;
+  float a=g*smoothstep(5.,17.,l)*(1.-smoothstep(65.,130.,l))*power*k;
+  gl_FragColor=vec4(max(col*a+dith()*step(.002,a),0.),1.);}`;
+const haloGeo=new THREE.PlaneGeometry(1,1),coneMats={},haloMats={};
+function volProps(list){
+  const out=[];
+  for(const q of list){
+    if(q.cone){
+      const H=q.cone,R=Math.min(2.8,.55+H*.6),key=q.c+'|'+H.toFixed(1);
+      const c=coneMats[key]||(coneMats[key]={g:new THREE.CylinderGeometry(.14,R,H,28,8,true),m:volMat({col:{value:new THREE.Color(q.c)}},coneVS,coneFS)});
+      const x=new THREE.Mesh(c.g,c.m);x.position.copy(q.p);x.position.y-=H/2-.1;root.add(x);out.push({x,d:q.d});
+    }
+    const size=q.cone?2.2:q.fire!==undefined?4.2:q.r>10?3:1.9,power=q.cone?.42:q.fire!==undefined?.26:.11,key=q.c+'|'+size+'|'+power;
+    const m=haloMats[key]||(haloMats[key]=volMat({col:{value:new THREE.Color(q.c)},size:{value:size},power:{value:power}},haloVS,haloFS));
+    const h=new THREE.Mesh(haloGeo,m);h.position.copy(q.p);h.frustumCulled=false;root.add(h);out.push({x:h,d:q.d});
+  }
+  return out;
+}
+// лучи луны: веер мягких полос перед дальними деревьями и домами
+const rays=new THREE.Mesh(new THREE.PlaneGeometry(2,2),volMat({},`varying vec2 q;void main(){q=position.xy;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}`,
+`varying vec2 q;void main(){
+  float r=length(q),an=atan(q.x,-q.y);
+  float b=.5+.25*sin(an*11.+time*.11)+.15*sin(an*23.-time*.07+1.7)+.1*sin(an*5.+2.);
+  b=smoothstep(.42,.92,b);
+  float a=b*smoothstep(.07,.3,r)*(1.-smoothstep(.35,1.,r))*(1.-smoothstep(.7,1.6,abs(an)))*k;
+  gl_FragColor=vec4(max(vec3(.55,.66,.95)*a*.17+dith()*step(.002,a),0.),1.);}`,THREE.DoubleSide));
+rays.renderOrder=2;sc.add(rays);
+function volume(now,list,moon){
+  volU.time.value=now*.001;volU.k.value=VOL;
+  for(const o of list)o.x.visible=o.d>d-25&&o.d<d+135;
+  const t=70/moon.position.distanceTo(cam.position);
+  rays.position.copy(cam.position).lerp(moon.position,t);rays.scale.setScalar(34);rays.quaternion.copy(moon.quaternion);
 }
 function cull(){
   cam.updateMatrixWorld();frustum.setFromProjectionMatrix(pm.multiplyMatrices(cam.projectionMatrix,cam.matrixWorldInverse));
@@ -699,7 +750,7 @@ function frame(now){
   cam.rotation.set(pitch,-a,-steer*.05,'YXZ');
   bars.rotation.y+=(-steer*.22-bars.rotation.y)*Math.min(1,dt*10);
   rig.position.y=shake*.8;
-  hud();night(now);reflections();cull();present();
+  hud();night(now);volume(now,vol,moon);reflections();cull();present();
   requestAnimationFrame(frame);
 }
 $('m0').onclick=()=>load(0);$('m1').onclick=()=>load(1);
